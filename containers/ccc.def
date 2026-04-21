@@ -10,6 +10,8 @@ From: python:3.11-slim
     export LC_ALL=C.UTF-8
     export LANG=C.UTF-8
     export PYTHONDONTWRITEBYTECODE=1
+    export NUMBA_CACHE_DIR=/tmp
+    export MPLCONFIGDIR=/tmp
 
 %post
     apt-get update && apt-get install -y --no-install-recommends \
