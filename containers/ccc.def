@@ -1,0 +1,35 @@
+Bootstrap: docker
+From: python:3.11-slim
+
+%labels
+    Author joselb1993@gmail.com
+    Purpose Cell-cell communication with LIANA
+    Version 0.1.0
+
+%environment
+    export LC_ALL=C.UTF-8
+    export LANG=C.UTF-8
+    export PYTHONDONTWRITEBYTECODE=1
+
+%post
+    apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        git \
+        libhdf5-dev \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+    pip install --no-cache-dir --upgrade pip
+
+    pip install --no-cache-dir \
+        numpy \
+        scipy \
+        pandas \
+        anndata \
+        scanpy==1.10.3 \
+        liana==1.5.1 \
+        plotnine \
+        h5py
+
+%test
+    python -c "import scanpy, liana, pandas, anndata; print('OK')"

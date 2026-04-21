@@ -2,3 +2,14 @@
 data/
 *.out
 tmp/
+
+# Nextflow
+work/
+.nextflow/
+.nextflow.log*
+results/
+logs/
+
+# Singularity
+containers/*.sif
+.singularity/

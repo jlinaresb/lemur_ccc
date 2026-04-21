@@ -1,0 +1,48 @@
+Bootstrap: docker
+From: bioconductor/bioconductor_docker:RELEASE_3_20
+
+%labels
+    Author joselb1993@gmail.com
+    Purpose LEMUR differential expression for scRNA-seq
+    Version 0.1.0
+
+%environment
+    export LC_ALL=C.UTF-8
+    export LANG=C.UTF-8
+
+%post
+    apt-get update && apt-get install -y --no-install-recommends \
+        libhdf5-dev \
+        libxml2-dev \
+        libcurl4-openssl-dev \
+        libssl-dev \
+        pandoc \
+    && rm -rf /var/lib/apt/lists/*
+
+    # CRAN packages
+    Rscript -e 'install.packages(c( \
+        "tidyverse", \
+        "glue", \
+        "arrow", \
+        "jsonlite", \
+        "data.table", \
+        "optparse", \
+        "BiocManager" \
+        ), repos="https://cloud.r-project.org", Ncpus=4)'
+
+    # Bioconductor packages
+    Rscript -e 'BiocManager::install(c( \
+        "SingleCellExperiment", \
+        "SummarizedExperiment", \
+        "zellkonverter", \
+        "scater", \
+        "scran", \
+        "lemur", \
+        "harmony" \
+        ), ask=FALSE, update=FALSE, Ncpus=4)'
+
+    # Warm up basilisk (zellkonverter bundles its own Python env)
+    Rscript -e 'library(zellkonverter); zellkonverter::zellkonverterAnnDataEnv()' || true
+
+%test
+    Rscript -e 'library(lemur); library(zellkonverter); library(SingleCellExperiment); cat("OK\n")'
