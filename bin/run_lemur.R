@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Run LEMUR for a single cell type.
+# Run LEMUR on a single-cell-type .h5ad slice produced by split_h5ad.py.
 # See https://bioconductor.org/packages/release/bioc/vignettes/lemur/inst/doc/Introduction.html
 
 suppressPackageStartupMessages({
@@ -11,14 +11,13 @@ suppressPackageStartupMessages({
     library(zellkonverter)
     library(scater)
     library(scran)
-    library(data.table)
+    library(arrow)
 })
 
 option_list <- list(
-    make_option("--h5ad",          type="character", help="Path to input .h5ad"),
+    make_option("--h5ad",          type="character", help="Path to .h5ad slice (already subset to one cell type)"),
     make_option("--lr",            type="character", help="Path to ligand-receptor CSV"),
-    make_option("--celltype",      type="character", help="Cell type to process"),
-    make_option("--celltype-col",  type="character", default="cg_cov"),
+    make_option("--celltype",      type="character", help="Cell type label (used for output filenames)"),
     make_option("--condition-col", type="character", default="Condition"),
     make_option("--sample-col",    type="character", default="sample_id"),
     make_option("--contrast-a",    type="character", help="Case level"),
@@ -31,21 +30,16 @@ option_list <- list(
 
 opt <- parse_args(OptionParser(option_list=option_list))
 
-# Inline helper (replaces src/utils.R::save_neighborhoods)
+# gene -> cells mapping serialized as parquet (predicate-pushdown friendly)
 save_neighborhoods <- function(neighborhoods, outputpath) {
-    neighborhood_dict <- setNames(
-        lapply(neighborhoods$neighborhood, unname),
-        neighborhoods$name
-    )
     neighborhood_df <- tibble(
-        gene = rep(names(neighborhood_dict), lengths(neighborhood_dict)),
-        cell = unlist(neighborhood_dict, use.names = FALSE)
+        gene = rep(neighborhoods$name, lengths(neighborhoods$neighborhood)),
+        cell = unlist(neighborhoods$neighborhood, use.names = FALSE)
     )
-    fwrite(neighborhood_df, outputpath)
+    arrow::write_parquet(neighborhood_df, outputpath)
 }
 
 ct            <- opt$celltype
-celltype_col  <- opt[["celltype-col"]]
 condition_col <- opt[["condition-col"]]
 sample_col    <- opt[["sample-col"]]
 contrast_a    <- opt[["contrast-a"]]
@@ -58,25 +52,21 @@ message("Running LEMUR on cell type: ", ct)
 
 sce <- readH5AD(opt$h5ad)
 lr  <- read.csv(opt$lr, header = TRUE, row.names = 1)
+message("Cells in ", ct, ": ", ncol(sce))
 
 genes_in_sce <- rownames(sce)
 ligands   <- intersect(unique(lr$ligand),   genes_in_sce)
 receptors <- intersect(unique(lr$receptor), genes_in_sce)
 
-# Subset to this cell type
-mask <- as.character(colData(sce)[[celltype_col]]) == ct
-sce_ct <- sce[, mask]
-message("Cells in ", ct, ": ", ncol(sce_ct))
-
 # Preprocessing
-if ("X" %in% assayNames(sce_ct)) {
-    assayNames(sce_ct)[assayNames(sce_ct) == "X"] <- "counts"
+if ("X" %in% assayNames(sce)) {
+    assayNames(sce)[assayNames(sce) == "X"] <- "counts"
 }
-sce_ct <- scater::logNormCounts(sce_ct)
-dec <- modelGeneVar(sce_ct)
+sce <- scater::logNormCounts(sce)
+dec <- modelGeneVar(sce)
 top_hvgs <- getTopHVGs(dec, n = n_hvg)
 genes_to_keep <- union(top_hvgs, union(ligands, receptors))
-sce_hvg <- sce_ct[genes_to_keep, ]
+sce_hvg <- sce[genes_to_keep, ]
 message("Genes included: ", length(genes_to_keep))
 
 # Fit LEMUR
@@ -90,12 +80,15 @@ fit <- lemur(
 fit <- align_harmony(fit)
 
 # Differential expression
+# `cond()` is NSE-only inside test_de's `contrast` argument (not a real exported
+# function). Build the expression as AST with a dynamic condition-column name
+# and splice it into the call via rlang::inject.
 gc()
-contrast_expr <- substitute(
-    cond(A = a) - cond(A = b),
-    list(A = as.name(condition_col), a = contrast_a, b = contrast_b)
-)
-fit <- test_de(fit, contrast = eval(contrast_expr))
+cond_call <- function(lvl) {
+    as.call(c(list(as.name("cond")), setNames(list(lvl), condition_col)))
+}
+contrast_expr <- call("-", cond_call(contrast_a), cond_call(contrast_b))
+fit <- rlang::inject(test_de(fit, contrast = !!contrast_expr))
 
 # Neighborhoods
 gc()
@@ -115,7 +108,7 @@ write.csv(neighborhoods %>% select(-neighborhood),
           file.path(opt$outdir, sprintf("deg_stats_%s.csv", ct)))
 save_neighborhoods(
     neighborhoods,
-    file.path(opt$outdir, sprintf("deg_neighborhoods_%s.csv", ct))
+    file.path(opt$outdir, sprintf("deg_neighborhoods_%s.parquet", ct))
 )
 
 message("Done: ", ct)

@@ -9,6 +9,10 @@ From: bioconductor/bioconductor_docker:RELEASE_3_20
 %environment
     export LC_ALL=C.UTF-8
     export LANG=C.UTF-8
+    # Ignore the host user's R library / profile / environ (leak via autoMounts $HOME)
+    export R_LIBS_USER=/dev/null
+    export R_ENVIRON_USER=/dev/null
+    export R_PROFILE_USER=/dev/null
 
 %post
     apt-get update && apt-get install -y --no-install-recommends \

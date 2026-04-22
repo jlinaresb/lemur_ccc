@@ -2,10 +2,10 @@
 
 nextflow.enable.dsl = 2
 
-include { PREPARE_LR    } from './modules/prepare_lr.nf'
-include { GET_CELLTYPES } from './modules/get_celltypes.nf'
-include { LEMUR_CT      } from './modules/lemur.nf'
-include { CCC           } from './modules/ccc.nf'
+include { PREPARE_LR } from './modules/prepare_lr.nf'
+include { SPLIT_H5AD } from './modules/split_h5ad.nf'
+include { LEMUR_CT   } from './modules/lemur.nf'
+include { CCC        } from './modules/ccc.nf'
 
 def helpMessage() {
     log.info """
@@ -25,6 +25,7 @@ def helpMessage() {
     Optional:
       --celltypes       Comma-separated cell types to process (default: all in h5ad)
       --outdir          Output directory (default: ${params.outdir})
+      --lemur_mem_gb    RAM per LEMUR_CT task, in GB (default: ${params.lemur_mem_gb})
     """.stripIndent()
 }
 
@@ -32,32 +33,23 @@ workflow {
     if (params.help) { helpMessage(); return }
     if (!params.h5ad) { error "Missing required parameter: --h5ad" }
 
-    // Value input (broadcastable to every downstream process invocation)
     h5ad = file(params.h5ad, checkIfExists: true)
 
     // 1. Ligand-receptor PKN
     PREPARE_LR()
     lr_ch = PREPARE_LR.out.lr.first()
 
-    // 2. Cell-type list: from --celltypes or derived from the h5ad
-    if (params.celltypes) {
-        celltypes_ch = Channel.fromList(params.celltypes.toString().tokenize(','))
-                              .map { it.trim() }
-                              .filter { it }
-    } else {
-        celltypes_ch = GET_CELLTYPES(h5ad)
-            .celltypes
-            .splitText()
-            .map { it.trim() }
-            .filter { it }
-    }
+    // 2. Split the h5ad once into per-celltype slices
+    SPLIT_H5AD(h5ad)
+    slices_ch = SPLIT_H5AD.out.slices
+        .flatten()
+        .map { f -> tuple(f.baseName.replaceFirst(/^ct_/, ''), f) }
 
-    // 3. LEMUR per cell type (parallel)
-    lemur_in = celltypes_ch.map { ct -> tuple(ct, h5ad) }
-                           .combine(lr_ch)
+    // 3. LEMUR per cell type (parallel), using the slice — not the full h5ad
+    lemur_in = slices_ch.combine(lr_ch)
     LEMUR_CT(lemur_in)
 
-    // 4. Aggregate DEA stats and run CCC
+    // 4. Aggregate DEA stats and run CCC (still needs the full h5ad for expr filtering)
     CCC(h5ad, LEMUR_CT.out.stats.collect())
 }
 
