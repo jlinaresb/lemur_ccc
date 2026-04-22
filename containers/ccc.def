@@ -19,6 +19,7 @@ From: python:3.11-slim
         git \
         libhdf5-dev \
         pkg-config \
+        procps \
     && rm -rf /var/lib/apt/lists/*
 
     pip install --no-cache-dir --upgrade pip

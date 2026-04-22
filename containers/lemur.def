@@ -17,6 +17,7 @@ From: bioconductor/bioconductor_docker:RELEASE_3_20
         libcurl4-openssl-dev \
         libssl-dev \
         pandoc \
+        procps \
     && rm -rf /var/lib/apt/lists/*
 
     # CRAN packages
